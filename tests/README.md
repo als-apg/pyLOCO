@@ -13,6 +13,10 @@ python3 -m pip install -e .
 python3 -m pip install pytest
 ```
 
+The GUI tests need PySide6, which comes with the `gui` extra
+(`python3 -m pip install -e ".[gui]"`). Without it they are reported as
+skipped and the other tests run.
+
 ## Run the tests
 
 Run the complete suite:
