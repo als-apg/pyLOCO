@@ -726,6 +726,7 @@ def compute_jacobian(
     Frequency=fixed_parameters.Frequency,
     fixedpathlength=False,
     harmonic_number=None,
+    jacobian_difference="central",
     fit_cfg=None,
     iteration=1,
     quad_jacobian_file=None,
@@ -807,6 +808,7 @@ def compute_jacobian(
     skew_analytical_dispersion_difference = _normalize_dispersion_difference(
         skew_analytical_dispersion_difference
     )
+    jacobian_difference = _normalize_jacobian_difference(jacobian_difference)
     normal_formula_mp = analytical_use_mp if analytical_formula_use_mp is None else bool(analytical_formula_use_mp)
     normal_dispersion_mp = analytical_use_mp if analytical_dispersion_use_mp is None else bool(analytical_dispersion_use_mp)
     skew_formula_mp = analytical_skew_use_mp if skew_analytical_formula_use_mp is None else bool(skew_analytical_formula_use_mp)
@@ -944,6 +946,7 @@ def compute_jacobian(
                     Frequency=Frequency,
                     fixedpathlength=fixedpathlength,
                     harmonic_number=harmonic_number,
+                    jacobian_difference=jacobian_difference,
                     cancel_callback=cancel_callback,
                     iteration=iteration,
                     progress_callback=analytical_progress_callback,
@@ -1404,6 +1407,7 @@ def compute_jacobian(
                     Frequency=Frequency,
                     fixedpathlength=fixedpathlength,
                     harmonic_number=harmonic_number,
+                    jacobian_difference=jacobian_difference,
                     cancel_callback=cancel_callback,
                     iteration=iteration,
                     progress_callback=analytical_progress_callback,
@@ -1848,6 +1852,7 @@ def calculate_quads_jacobian(
         log_filename="quad_jacobian_logs.txt", processes=None, includeDispersion=False,
         orm_calculator="Linear", Frequency=None, cancel_callback=None, iteration=None,
         progress_callback=None, fixedpathlength=False, harmonic_number=None,
+        jacobian_difference="central",
 ):
     from pathlib import Path
 
@@ -1856,6 +1861,7 @@ def calculate_quads_jacobian(
     # of this process.
     if harmonic_number is None:
         harmonic_number = fixed_parameters.HarmNumber
+    jacobian_difference = _normalize_jacobian_difference(jacobian_difference)
     # Shared matrices (read-only). Some sandboxed/macOS environments deny
     # POSIX shared-memory creation. In that case the spawn initializer receives
     # the exact same arrays by pickle; only transport changes, never numerics.
@@ -1897,6 +1903,7 @@ def calculate_quads_jacobian(
                 auto_correct_delta,
                 block, fit_cfg_dict, includeDispersion, orm_calculator,
                 CAVords, iteration, Frequency, fixedpathlength, harmonic_number,
+                jacobian_difference,
             ))
 
         worker_count = available_worker_count(
@@ -2112,8 +2119,6 @@ def calculate_quads_dispersion_jacobian(
         harmonic_number = fixed_parameters.HarmNumber
     if frequency is None:
         frequency = fixed_parameters.Frequency
-    if difference == "forward" and use_mp and mp_worker_mode != "rf_only":
-        raise ValueError("Forward analytical dispersion requires mp_worker_mode='rf_only'")
     if use_mp and mp_worker_mode == "rf_only":
         result = _calculate_dispersion_jacobian_rf_only_mp(
             ring=ring, C_model=C_model, dkick=dkick,
@@ -2176,6 +2181,7 @@ def calculate_quads_dispersion_jacobian(
             cancel_callback=cancel_callback, processes=workers,
             fixedpathlength=fixedpathlength,
             harmonic_number=harmonic_number,
+            jacobian_difference=difference,
         )
         if diagnostics_callback is not None:
             retained = full_jacobian[:, :, -1]
@@ -3744,7 +3750,7 @@ def generating_quads_response_matrices(
         rf_step, auto_correct_delta, block, fit_cfg,
         includeDispersion, orm_calculator="Linear", CAVords=None,
         iteration=None, Frequency=None, fixedpathlength=False,
-        harmonic_number=None,
+        harmonic_number=None, jacobian_difference="central",
 ):
     """
     Generate the numerical quadrupole Jacobian for one fitted
@@ -3762,16 +3768,15 @@ def generating_quads_response_matrices(
     the RMS ORM change.
 
     Once the step has been selected, the final Jacobian is
-    evaluated using a CENTRAL finite difference:
+    evaluated with the difference that jacobian_difference selects:
 
-        J = [C(K + dK) - C(K - dK)] / (2 dK)
+        "central" (default):  J = [C(K + dK) - C(K - dK)] / (2 dK)
 
-    rather than the previous forward difference:
-
-        J = [C(K + dK) - C(K)] / dK
+        "forward":            J = [C(K + dK) - C(K)] / dK
     """
 
     logs = []
+    jacobian_difference = _normalize_jacobian_difference(jacobian_difference)
 
     # ============================================================
     # 1. Resolve fitted quadrupole attribute
@@ -4235,13 +4240,19 @@ def generating_quads_response_matrices(
     # 11. NEGATIVE perturbation
     #
     #                 C_minus = C(K - dK)
+    #
+    # For the forward difference C_minus is the response at the
+    # nominal strength, C(K), evaluated here like C_plus.
     # ============================================================
 
-    minus_values = (
-        nominal_values
-        -
-        delta_local
-    )
+    if jacobian_difference == "forward":
+        minus_values = nominal_values
+    else:
+        minus_values = (
+            nominal_values
+            -
+            delta_local
+        )
 
     set_correction(
         ring,
@@ -4289,11 +4300,13 @@ def generating_quads_response_matrices(
     )
 
     # ============================================================
-    # 13. CENTRAL FINITE DIFFERENCE
+    # 13. FINITE DIFFERENCE
     #
-    #             C(K+dK) - C(K-dK)
-    #     J = ---------------------------
-    #                       2 dK
+    #             C(K+dK) - C(K-dK)              C(K+dK) - C(K)
+    #     J = ---------------------------   or   ----------------
+    #                       2 dK                       dK
+    #
+    #               central (default)              forward
     # ============================================================
 
     J_block = (
@@ -4301,7 +4314,7 @@ def generating_quads_response_matrices(
         -
         C_minus
     ) / (
-        2.0 * step
+        step if jacobian_difference == "forward" else 2.0 * step
     )
     _require_finite_evaluation(
         J_block,
@@ -4318,7 +4331,7 @@ def generating_quads_response_matrices(
     # ============================================================
 
     logs.append(
-        f"Group {group}: central finite difference; "
+        f"Group {group}: {jacobian_difference} finite difference; "
         f"step={step:.12e}"
     )
 
@@ -5954,6 +5967,8 @@ def pyloco(
         # Correctors kicks & RF steps
         CMstep=None, rfStep=None, Frequency=fixed_parameters.Frequency,
         harmonic_number=None,
+        # numerical Jacobian: "central" or "forward" difference, start step of the skews
+        jacobian_difference="central", delta_skew=None,
         # features
         fit_list=(), quad_individuals=True,
             skew_individuals=True,
@@ -6207,6 +6222,9 @@ def pyloco(
     # Jacobian workers start from the module defaults.
     if harmonic_number is None:
         harmonic_number = fixed_parameters.HarmNumber
+    jacobian_difference = _normalize_jacobian_difference(jacobian_difference)
+    if delta_skew is None:
+        delta_skew = fixed_parameters.delta_skew
 
     if inetial_fit_parameters is None and (not continue_from_previous or not previous_fit_dict):
         inetial_fit_parameters, blocks = build_initial_fit_parameters(
@@ -6379,7 +6397,7 @@ def pyloco(
             quad_individuals=quad_individuals,
             skew_individuals=skew_individuals,
             tilt_individuals=tilt_individuals,
-            delta_skew_=fixed_parameters.delta_skew,
+            delta_skew_=delta_skew,
             delta_q_tilt=getattr(fixed_parameters, "delta_q_tilt", 1e-6),
             include_quads=include_quads,
             include_skew=include_skew,
@@ -6400,6 +6418,7 @@ def pyloco(
             Frequency=Frequency,
             fixedpathlength=fixedpathlength,
             harmonic_number=harmonic_number,
+            jacobian_difference=jacobian_difference,
             iteration=it + 1,
             quad_jacobian_file=quad_jacobian_file,
             skew_jacobian_file=skew_jacobian_file,
@@ -7389,6 +7408,16 @@ def _normalize_dispersion_difference(value):
     if normalized not in {"central", "forward"}:
         raise ValueError(
             f"Unknown analytical dispersion difference {value!r}; "
+            "choose 'central' or 'forward'."
+        )
+    return normalized
+
+
+def _normalize_jacobian_difference(value):
+    normalized = str(value).strip().lower()
+    if normalized not in {"central", "forward"}:
+        raise ValueError(
+            f"Unknown numerical Jacobian difference {value!r}; "
             "choose 'central' or 'forward'."
         )
     return normalized
