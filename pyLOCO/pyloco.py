@@ -7068,6 +7068,11 @@ def pyloco(
                 "blocks": blocks,
                 "ring": ring,
                 "orm_model": np.asarray(orm_model_after, dtype=float).copy(),
+                # Points this iteration's outlier test rejected: sorted indices
+                # into orm_measured.reshape(-1, order="F") (corrector columns,
+                # then the dispersion column when included).
+                "outlier_indices": np.asarray(iOut_coupled, dtype=int).copy(),
+                "outlier_count": int(np.asarray(iOut_coupled).size),
             })
 
         if calculate_delta_chi2 ==True:
