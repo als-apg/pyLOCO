@@ -567,6 +567,7 @@ def compute_delta_chi2(
     J_,
     response_matrix_calculator="Linear",
     fixedpathlength=False,
+    harmonic_number=None,
 ):
     """
     MATLAB-equivalent Δχ² per fit parameter
@@ -587,6 +588,7 @@ def compute_delta_chi2(
         includeDispersion=includeDispersion,
         calculator=response_matrix_calculator,
         fixedpathlength=fixedpathlength,
+        HarmNumber=harmonic_number,
     )
 
     orm_model = response_matrix(ring, config=cfg)
@@ -644,6 +646,7 @@ def compute_delta_chi2(
             includeDispersion=includeDispersion,
             response_matrix_calculator=response_matrix_calculator,
             fixedpathlength=fixedpathlength,
+            harmonic_number=harmonic_number,
         )
 
         # Compute ORM
@@ -722,6 +725,7 @@ def compute_jacobian(
     quads_tilt_fit=None,
     Frequency=fixed_parameters.Frequency,
     fixedpathlength=False,
+    harmonic_number=None,
     fit_cfg=None,
     iteration=1,
     quad_jacobian_file=None,
@@ -939,6 +943,7 @@ def compute_jacobian(
                     orm_calculator=orm_calculator,
                     Frequency=Frequency,
                     fixedpathlength=fixedpathlength,
+                    harmonic_number=harmonic_number,
                     cancel_callback=cancel_callback,
                     iteration=iteration,
                     progress_callback=analytical_progress_callback,
@@ -1069,6 +1074,7 @@ def compute_jacobian(
                             calculator=analytical_dispersion_calculator,
                             Frequency=Frequency,
                             fixedpathlength=fixedpathlength,
+                            HarmNumber=harmonic_number,
                         )
                         dispersion_reference_model = C @ response_matrix(
                             ring, config=dispersion_reference_cfg
@@ -1095,6 +1101,7 @@ def compute_jacobian(
                         fit_cfg=fit_cfg,
                         orm_calculator=analytical_dispersion_calculator,
                         fixedpathlength=fixedpathlength,
+                        harmonic_number=harmonic_number,
                         cancel_callback=cancel_callback,
                         use_mp=normal_dispersion_mp,
                         workers=analytical_dispersion_workers,
@@ -1395,6 +1402,7 @@ def compute_jacobian(
                     orm_calculator=response_matrix_calculator,
                     Frequency=Frequency,
                     fixedpathlength=fixedpathlength,
+                    harmonic_number=harmonic_number,
                     cancel_callback=cancel_callback,
                     iteration=iteration,
                     progress_callback=analytical_progress_callback,
@@ -1447,6 +1455,7 @@ def compute_jacobian(
                             calculator=skew_analytical_dispersion_calculator,
                             Frequency=Frequency,
                             fixedpathlength=fixedpathlength,
+                            HarmNumber=harmonic_number,
                         )
                         skew_dispersion_reference_model = C @ response_matrix(
                             ring, config=reference_cfg
@@ -1466,6 +1475,7 @@ def compute_jacobian(
                         auto_correct_delta=auto_correct_delta, fit_cfg=fit_cfg,
                         orm_calculator=skew_analytical_dispersion_calculator,
                         fixedpathlength=fixedpathlength,
+                        harmonic_number=harmonic_number,
                         cancel_callback=cancel_callback,
                         use_mp=skew_dispersion_mp,
                         workers=skew_analytical_dispersion_workers,
@@ -1643,6 +1653,7 @@ def compute_jacobian(
                 log_filename="tilt_quad_jacobian_logs.txt", quads_tilt_fit=quads_tilt_fit,
                 fit_cfg=fit_cfg, cancel_callback=cancel_callback,
                 fixedpathlength=fixedpathlength,
+                harmonic_number=harmonic_number,
             )
             print(f"Quad tilt Jacobian: {time.perf_counter()-t:.1f} s")
 
@@ -1710,6 +1721,7 @@ def compute_jacobian(
                                                            includeDispersion, C, HCMCoupling, VCMCoupling, rf_step,
                                                            delta_coupling,
                                                            fixedpathlength=fixedpathlength,
+                                                           harmonic_number=harmonic_number,
                                                            ) if include_cor_coupling == True else None
 
     J_delta_RF_frequency = calculate_delta_RF_frequency_jacobian(C_model, nHBPM, nVBPM, nHorCOR, nVerCOR, rf_step
@@ -1832,11 +1844,15 @@ def calculate_quads_jacobian(
         fit_cfg=None, output_dir="output",
         log_filename="quad_jacobian_logs.txt", processes=None, includeDispersion=False,
         orm_calculator="Linear", Frequency=None, cancel_callback=None, iteration=None,
-        progress_callback=None, fixedpathlength=False,
+        progress_callback=None, fixedpathlength=False, harmonic_number=None,
 ):
     from pathlib import Path
 
     output_dir = Path(output_dir)
+    # Spawned workers start from the module defaults; hand them the value
+    # of this process.
+    if harmonic_number is None:
+        harmonic_number = fixed_parameters.HarmNumber
     # Shared matrices (read-only). Some sandboxed/macOS environments deny
     # POSIX shared-memory creation. In that case the spawn initializer receives
     # the exact same arrays by pickle; only transport changes, never numerics.
@@ -1877,7 +1893,7 @@ def calculate_quads_jacobian(
                 individuals, HCMCoupling, VCMCoupling, rf_step,
                 auto_correct_delta,
                 block, fit_cfg_dict, includeDispersion, orm_calculator,
-                CAVords, iteration, Frequency, fixedpathlength,
+                CAVords, iteration, Frequency, fixedpathlength, harmonic_number,
             ))
 
         worker_count = available_worker_count(
@@ -1988,6 +2004,7 @@ def calculate_quads_dispersion_jacobian(
     report=True,
     diagnostics_callback=None,
     fixedpathlength=False,
+    harmonic_number=None,
 ):
     """
     Calculate only the dispersion-column derivative with respect
@@ -2086,6 +2103,8 @@ def calculate_quads_dispersion_jacobian(
 
     mp_worker_mode = _normalize_skew_dispersion_worker(mp_worker_mode)
     difference = _normalize_dispersion_difference(difference)
+    if harmonic_number is None:
+        harmonic_number = fixed_parameters.HarmNumber
     if difference == "forward" and use_mp and mp_worker_mode != "rf_only":
         raise ValueError("Forward analytical dispersion requires mp_worker_mode='rf_only'")
     if use_mp and mp_worker_mode == "rf_only":
@@ -2102,6 +2121,7 @@ def calculate_quads_dispersion_jacobian(
             worker_chunksize=worker_chunksize,
             reuse_adaptive_plus_rf=reuse_adaptive_plus_rf,
             fixedpathlength=fixedpathlength,
+            harmonic_number=harmonic_number,
         )
         if diagnostics_callback is not None:
             worker_diagnostics = getattr(
@@ -2147,6 +2167,7 @@ def calculate_quads_dispersion_jacobian(
             Frequency=frequency,
             cancel_callback=cancel_callback, processes=workers,
             fixedpathlength=fixedpathlength,
+            harmonic_number=harmonic_number,
         )
         if diagnostics_callback is not None:
             retained = full_jacobian[:, :, -1]
@@ -2230,6 +2251,7 @@ def calculate_quads_dispersion_jacobian(
         rfStep=rf_step,
         calculator=orm_calculator,
         fixedpathlength=fixedpathlength,
+        HarmNumber=harmonic_number,
     )
 
     # ============================================================
@@ -2765,7 +2787,8 @@ def _dispersion_rf_only_worker(
         bpm_indexes, individuals, HCMCoupling, VCMCoupling, rf_step,
         CAVords, auto_correct_delta, fit_cfg, orm_calculator, block,
         difference="central", return_diagnostics=False,
-        reuse_adaptive_plus_rf=False, fixedpathlength=False):
+        reuse_adaptive_plus_rf=False, fixedpathlength=False,
+        harmonic_number=None):
     diagnostics = []
     values, steps = calculate_quads_dispersion_jacobian(
         ring=ring, C_model=G_CMODEL, dkick=dkick,
@@ -2779,6 +2802,7 @@ def _dispersion_rf_only_worker(
         difference=difference,
         reuse_adaptive_plus_rf=reuse_adaptive_plus_rf,
         fixedpathlength=fixedpathlength,
+        harmonic_number=harmonic_number,
     )
     attempts = next((event.get("adaptive_step_evaluation_counts", [None])[0]
                      for event in diagnostics
@@ -2822,6 +2846,7 @@ def _dispersion_rf_only_stateful_worker(
         state["CAVords"], state["auto_correct_delta"], state["fit_cfg"],
         state["orm_calculator"], state["block"], difference, True,
         reuse_adaptive_plus_rf, state["fixedpathlength"],
+        state["harmonic_number"],
     )
 
 
@@ -2831,7 +2856,7 @@ def _calculate_dispersion_jacobian_rf_only_mp(
         auto_correct_delta, fit_cfg, orm_calculator, cancel_callback, block,
         workers=None, difference="central", worker_transport="per_task",
         worker_chunksize=1, reuse_adaptive_plus_rf=False,
-        fixedpathlength=False):
+        fixedpathlength=False, harmonic_number=None):
     total_started = time.perf_counter()
     shm_C = shm_Cm = None
     try:
@@ -2869,7 +2894,7 @@ def _calculate_dispersion_jacobian_rf_only_mp(
             ring, dkick, used_cor_ind, bpm_indexes, individuals,
             HCMCoupling, VCMCoupling, rf_step, CAVords,
             auto_correct_delta, fit_cfg, orm_calculator, block, difference, True,
-            reuse_adaptive_plus_rf, fixedpathlength,
+            reuse_adaptive_plus_rf, fixedpathlength, harmonic_number,
         ) for position, parameter in enumerate(quads_ind)]
         worker_function = _dispersion_rf_only_worker
         if worker_transport == "initializer":
@@ -2881,6 +2906,7 @@ def _calculate_dispersion_jacobian_rf_only_mp(
                 "CAVords": CAVords, "auto_correct_delta": auto_correct_delta,
                 "fit_cfg": fit_cfg, "orm_calculator": orm_calculator,
                 "block": block, "fixedpathlength": fixedpathlength,
+                "harmonic_number": harmonic_number,
             }
             if initializer is _init_shared:
                 initializer = _init_dispersion_worker_shared
@@ -3457,11 +3483,16 @@ def calculate_quads_tilt_jacobian(
     fit_cfg=None,
     cancel_callback=None,
     fixedpathlength=False,
+    harmonic_number=None,
 ):
 
     from pathlib import Path
 
     output_dir = Path(output_dir)
+    # Spawned workers start from the module defaults; hand them the value
+    # of this process.
+    if harmonic_number is None:
+        harmonic_number = fixed_parameters.HarmNumber
 
     # ============================================================
     # Shared memory
@@ -3538,6 +3569,7 @@ def calculate_quads_tilt_jacobian(
                     fit_cfg_dict,
                     includeDispersion,
                     fixedpathlength,
+                    harmonic_number,
                 )
             )
 
@@ -3698,6 +3730,7 @@ def generating_quads_response_matrices(
         rf_step, auto_correct_delta, block, fit_cfg,
         includeDispersion, orm_calculator="Linear", CAVords=None,
         iteration=None, Frequency=None, fixedpathlength=False,
+        harmonic_number=None,
 ):
     """
     Generate the numerical quadrupole Jacobian for one fitted
@@ -3870,6 +3903,7 @@ def generating_quads_response_matrices(
         calculator=orm_calculator,
         Frequency=Frequency,
         fixedpathlength=fixedpathlength,
+        HarmNumber=harmonic_number,
     )
 
     # ============================================================
@@ -4299,6 +4333,7 @@ def generating_quads_tilt_response_matrices(
         fit_cfg,
         includeDispersion,
         fixedpathlength=False,
+        harmonic_number=None,
 ):
     logs = []
 
@@ -4400,6 +4435,7 @@ def generating_quads_tilt_response_matrices(
             includeDispersion=includeDispersion,
             rfStep=rf_step,
             fixedpathlength=fixedpathlength,
+            HarmNumber=harmonic_number,
         )
 
         C_measured = response_matrix(
@@ -4662,7 +4698,7 @@ def calculate_corrector_coupling_jacobian(
         nHorCOR,
         nVerCOR,
         includeDispersion, C, HCMCoupling, VCMCoupling, rf_step,
-        delta_coupling=1e-6, fixedpathlength=False,
+        delta_coupling=1e-6, fixedpathlength=False, harmonic_number=None,
 ):
     nBPM_total = nHBPM + nVBPM
     nCOR_total = nHorCOR + nVerCOR
@@ -4674,7 +4710,7 @@ def calculate_corrector_coupling_jacobian(
 
     cfg = RMConfig(dkick=cor_kicks, bpm_ords=bpm_ords, cm_ords=cm_ords, HCMCoupling=HCMCoupling,
                    VCMCoupling=VCMCoupling, includeDispersion=includeDispersion, rfStep=rf_step,
-                   fixedpathlength=fixedpathlength)
+                   fixedpathlength=fixedpathlength, HarmNumber=harmonic_number)
     GR = response_matrix(ring, config=cfg)
 
     GR = C @ GR
@@ -5591,6 +5627,7 @@ def _prepare_ring_and_rmconfig(
         HCMEnergyShift, VCMEnergyShift, includeDispersion,
         response_matrix_calculator="Linear",
         fixedpathlength=False,
+        harmonic_number=None,
 ):
     """
     Build a *temporary* ring with the trial fit applied, and an RMConfig
@@ -5630,6 +5667,7 @@ def _prepare_ring_and_rmconfig(
         includeDispersion=includeDispersion,
         calculator=response_matrix_calculator,
         fixedpathlength=fixedpathlength,
+        HarmNumber=harmonic_number,
     )
 
     Cmat = _build_C_matrix(
@@ -5899,6 +5937,7 @@ def pyloco(
         hor_dispersion_weight=1.0, ver_dispersion_weight=1.0,
         # Correctors kicks & RF steps
         CMstep=None, rfStep=None, Frequency=fixed_parameters.Frequency,
+        harmonic_number=None,
         # features
         fit_list=(), quad_individuals=True,
             skew_individuals=True,
@@ -6148,6 +6187,10 @@ def pyloco(
     # and the Jacobian.  None (the default) keeps the constant-momentum model
     # response that pyloco() has always built when the argument is omitted.
     fixedpathlength = bool(fixedpathlength)
+    # Resolve the harmonic number here, in the calling process: the spawned
+    # Jacobian workers start from the module defaults.
+    if harmonic_number is None:
+        harmonic_number = fixed_parameters.HarmNumber
 
     if inetial_fit_parameters is None and (not continue_from_previous or not previous_fit_dict):
         inetial_fit_parameters, blocks = build_initial_fit_parameters(
@@ -6251,7 +6294,8 @@ def pyloco(
                        HCMCoupling=HCMCoupling, VCMCoupling=VCMCoupling, rfStep=rfStep,
                        includeDispersion=includeDispersion,
                        calculator=response_matrix_calculator,
-                       fixedpathlength=fixedpathlength)
+                       fixedpathlength=fixedpathlength,
+                       HarmNumber=harmonic_number)
         orm_started = time.perf_counter()
         _trace_calculator(calculator_trace_callback, "main_model_orm", cfg.calculator)
         orm_model = response_matrix(ring, config=cfg)
@@ -6339,6 +6383,7 @@ def pyloco(
             fit_cfg=fit_cfg,
             Frequency=Frequency,
             fixedpathlength=fixedpathlength,
+            harmonic_number=harmonic_number,
             iteration=it + 1,
             quad_jacobian_file=quad_jacobian_file,
             skew_jacobian_file=skew_jacobian_file,
@@ -6671,6 +6716,7 @@ def pyloco(
                     HCMEnergyShift=HCMEnergyShift, VCMEnergyShift=VCMEnergyShift, includeDispersion=includeDispersion,
                     response_matrix_calculator=response_matrix_calculator,
                     fixedpathlength=fixedpathlength,
+                    harmonic_number=harmonic_number,
                 )
 
                 # Trial ORM on the *temp* ring
@@ -6892,7 +6938,8 @@ def pyloco(
                         HCMCoupling=HCMCoupling, VCMCoupling=VCMCoupling,
                         rfStep=rfStep, includeDispersion=includeDispersion,
                         calculator=response_matrix_calculator,
-                        fixedpathlength=fixedpathlength)
+                        fixedpathlength=fixedpathlength,
+                        HarmNumber=harmonic_number)
         final_orm_started = time.perf_counter()
         _trace_calculator(calculator_trace_callback, "final_model_orm", cfg3.calculator)
         orm_model_after = response_matrix(ring, config=cfg3)
@@ -7030,6 +7077,7 @@ def pyloco(
                 J_=J_,
                 response_matrix_calculator=response_matrix_calculator,
                 fixedpathlength=fixedpathlength,
+                harmonic_number=harmonic_number,
             )
 
             delta_chi2_history.append(delta_chi2_iter)
