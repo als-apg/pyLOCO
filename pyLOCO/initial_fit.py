@@ -49,6 +49,9 @@ def build_initial_fit_parameters(
     # NEW: which attribute (and optional index) to read for quads policy
     cfg_quads_attr        = _cfg_get(config, "quads_attr",        "PolynomB")
     cfg_quads_attr_index  = _cfg_get(config, "quads_attr_index",  1)
+    # and for the "skews:attr" policy (start skews from the lattice)
+    cfg_skew_attr         = _cfg_get(config, "skew_attr",         "PolynomA")
+    cfg_skew_attr_index   = _cfg_get(config, "skew_attr_index",   1)
 
     if block_order is None:
         block_order = (
@@ -183,6 +186,16 @@ def build_initial_fit_parameters(
                     for q in quad_indices
                 ]
 
+            return np.asarray(base, dtype=float)
+
+        if pol == "skews:attr":
+            # One value per skew_ords entry; a family reads its first element.
+            attr_name, idx_from_spec = _parse_attr_and_index(cfg_skew_attr)
+            idx_final = idx_from_spec if idx_from_spec is not None else cfg_skew_attr_index
+            base = [
+                _get_attr_value(ring[int(np.ravel(entry)[0])], attr_name, idx_final)
+                for entry in skew_ords
+            ]
             return np.asarray(base, dtype=float)
 
         if pol == "tilts:zeros":

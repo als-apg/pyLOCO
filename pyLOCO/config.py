@@ -53,7 +53,7 @@ DEFAULT_INIT_POLICY: Dict[str, str] = {
     "VCMEnergyShift": "zeros",
     "delta_rf": "rfstep",
     "quads": "quads:K",
-    "skew_quads": "zeros",
+    "skew_quads": "zeros",  # "skews:attr" starts from the lattice's skew_attr
     "quads_tilt": "tilts:zeros",
 }
 
