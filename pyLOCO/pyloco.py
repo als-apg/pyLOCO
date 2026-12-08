@@ -1101,6 +1101,7 @@ def compute_jacobian(
                         fit_cfg=fit_cfg,
                         orm_calculator=analytical_dispersion_calculator,
                         fixedpathlength=fixedpathlength,
+                        frequency=Frequency,
                         harmonic_number=harmonic_number,
                         cancel_callback=cancel_callback,
                         use_mp=normal_dispersion_mp,
@@ -1475,6 +1476,7 @@ def compute_jacobian(
                         auto_correct_delta=auto_correct_delta, fit_cfg=fit_cfg,
                         orm_calculator=skew_analytical_dispersion_calculator,
                         fixedpathlength=fixedpathlength,
+                        frequency=Frequency,
                         harmonic_number=harmonic_number,
                         cancel_callback=cancel_callback,
                         use_mp=skew_dispersion_mp,
@@ -1654,6 +1656,7 @@ def compute_jacobian(
                 fit_cfg=fit_cfg, cancel_callback=cancel_callback,
                 fixedpathlength=fixedpathlength,
                 harmonic_number=harmonic_number,
+                Frequency=Frequency,
             )
             print(f"Quad tilt Jacobian: {time.perf_counter()-t:.1f} s")
 
@@ -2005,6 +2008,7 @@ def calculate_quads_dispersion_jacobian(
     diagnostics_callback=None,
     fixedpathlength=False,
     harmonic_number=None,
+    frequency=None,
 ):
     """
     Calculate only the dispersion-column derivative with respect
@@ -2103,8 +2107,11 @@ def calculate_quads_dispersion_jacobian(
 
     mp_worker_mode = _normalize_skew_dispersion_worker(mp_worker_mode)
     difference = _normalize_dispersion_difference(difference)
+    # Resolved here so that spawned workers get the values of this process.
     if harmonic_number is None:
         harmonic_number = fixed_parameters.HarmNumber
+    if frequency is None:
+        frequency = fixed_parameters.Frequency
     if difference == "forward" and use_mp and mp_worker_mode != "rf_only":
         raise ValueError("Forward analytical dispersion requires mp_worker_mode='rf_only'")
     if use_mp and mp_worker_mode == "rf_only":
@@ -2122,6 +2129,7 @@ def calculate_quads_dispersion_jacobian(
             reuse_adaptive_plus_rf=reuse_adaptive_plus_rf,
             fixedpathlength=fixedpathlength,
             harmonic_number=harmonic_number,
+            frequency=frequency,
         )
         if diagnostics_callback is not None:
             worker_diagnostics = getattr(
@@ -2252,6 +2260,7 @@ def calculate_quads_dispersion_jacobian(
         calculator=orm_calculator,
         fixedpathlength=fixedpathlength,
         HarmNumber=harmonic_number,
+        Frequency=frequency,
     )
 
     # ============================================================
@@ -2788,7 +2797,7 @@ def _dispersion_rf_only_worker(
         CAVords, auto_correct_delta, fit_cfg, orm_calculator, block,
         difference="central", return_diagnostics=False,
         reuse_adaptive_plus_rf=False, fixedpathlength=False,
-        harmonic_number=None):
+        harmonic_number=None, frequency=None):
     diagnostics = []
     values, steps = calculate_quads_dispersion_jacobian(
         ring=ring, C_model=G_CMODEL, dkick=dkick,
@@ -2803,6 +2812,7 @@ def _dispersion_rf_only_worker(
         reuse_adaptive_plus_rf=reuse_adaptive_plus_rf,
         fixedpathlength=fixedpathlength,
         harmonic_number=harmonic_number,
+        frequency=frequency,
     )
     attempts = next((event.get("adaptive_step_evaluation_counts", [None])[0]
                      for event in diagnostics
@@ -2846,7 +2856,7 @@ def _dispersion_rf_only_stateful_worker(
         state["CAVords"], state["auto_correct_delta"], state["fit_cfg"],
         state["orm_calculator"], state["block"], difference, True,
         reuse_adaptive_plus_rf, state["fixedpathlength"],
-        state["harmonic_number"],
+        state["harmonic_number"], state["frequency"],
     )
 
 
@@ -2856,7 +2866,7 @@ def _calculate_dispersion_jacobian_rf_only_mp(
         auto_correct_delta, fit_cfg, orm_calculator, cancel_callback, block,
         workers=None, difference="central", worker_transport="per_task",
         worker_chunksize=1, reuse_adaptive_plus_rf=False,
-        fixedpathlength=False, harmonic_number=None):
+        fixedpathlength=False, harmonic_number=None, frequency=None):
     total_started = time.perf_counter()
     shm_C = shm_Cm = None
     try:
@@ -2894,7 +2904,7 @@ def _calculate_dispersion_jacobian_rf_only_mp(
             ring, dkick, used_cor_ind, bpm_indexes, individuals,
             HCMCoupling, VCMCoupling, rf_step, CAVords,
             auto_correct_delta, fit_cfg, orm_calculator, block, difference, True,
-            reuse_adaptive_plus_rf, fixedpathlength, harmonic_number,
+            reuse_adaptive_plus_rf, fixedpathlength, harmonic_number, frequency,
         ) for position, parameter in enumerate(quads_ind)]
         worker_function = _dispersion_rf_only_worker
         if worker_transport == "initializer":
@@ -2906,7 +2916,7 @@ def _calculate_dispersion_jacobian_rf_only_mp(
                 "CAVords": CAVords, "auto_correct_delta": auto_correct_delta,
                 "fit_cfg": fit_cfg, "orm_calculator": orm_calculator,
                 "block": block, "fixedpathlength": fixedpathlength,
-                "harmonic_number": harmonic_number,
+                "harmonic_number": harmonic_number, "frequency": frequency,
             }
             if initializer is _init_shared:
                 initializer = _init_dispersion_worker_shared
@@ -3484,15 +3494,18 @@ def calculate_quads_tilt_jacobian(
     cancel_callback=None,
     fixedpathlength=False,
     harmonic_number=None,
+    Frequency=None,
 ):
 
     from pathlib import Path
 
     output_dir = Path(output_dir)
-    # Spawned workers start from the module defaults; hand them the value
+    # Spawned workers start from the module defaults; hand them the values
     # of this process.
     if harmonic_number is None:
         harmonic_number = fixed_parameters.HarmNumber
+    if Frequency is None:
+        Frequency = fixed_parameters.Frequency
 
     # ============================================================
     # Shared memory
@@ -3570,6 +3583,7 @@ def calculate_quads_tilt_jacobian(
                     includeDispersion,
                     fixedpathlength,
                     harmonic_number,
+                    Frequency,
                 )
             )
 
@@ -4334,6 +4348,7 @@ def generating_quads_tilt_response_matrices(
         includeDispersion,
         fixedpathlength=False,
         harmonic_number=None,
+        Frequency=None,
 ):
     logs = []
 
@@ -4436,6 +4451,7 @@ def generating_quads_tilt_response_matrices(
             rfStep=rf_step,
             fixedpathlength=fixedpathlength,
             HarmNumber=harmonic_number,
+            Frequency=Frequency,
         )
 
         C_measured = response_matrix(
