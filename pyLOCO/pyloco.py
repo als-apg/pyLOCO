@@ -9,7 +9,7 @@ import json
 import copy
 from .initial_fit import build_initial_fit_parameters
 from .set_parameters import set_correction, set_correction_tilt, _get_attr_scalar, _initial_values_for_block, \
-    _resolve_attr_for_block_read
+    _resolve_attr_for_block_read, group_mode, record_group_reference, _group_reference
 import os
 import h5py
 import multiprocessing as mp
@@ -3783,6 +3783,11 @@ def generating_quads_response_matrices(
         "central" (default):  J = [C(K + dK) - C(K - dK)] / (2 dK)
 
         "forward":            J = [C(K + dK) - C(K)] / dK
+
+    For a family whose group_mode (FitInitConfig) is "scale" or "offset"
+    the step dp is a step in the family parameter (s or d): member i moves
+    by w_i * dp, w_i being its start value (scale) or 1 (offset), and the
+    column is the derivative with respect to s or d.
     """
 
     logs = []
@@ -3829,7 +3834,14 @@ def generating_quads_response_matrices(
 
     # ============================================================
     # 3. Individual or family parameter
+    #
+    # A step delta_local moves the written values by
+    # member_weights * delta_local.
     # ============================================================
+
+    member_weights = 1.0
+    write_individuals = individuals
+    mode = "absolute" if individuals else group_mode(block, fit_cfg)
 
     if individuals:
 
@@ -3856,6 +3868,37 @@ def generating_quads_response_matrices(
             delta_local = np.atleast_1d(
                 delta_init
             ).astype(float)[:len(group)]
+
+    elif mode != "absolute":
+
+        # --------------------------------------------------------
+        # Family parameter scaling (K_i = K_i,0 s) or offsetting
+        # (K_i = K_i,0 + d) its members: move every member by
+        # w_i dp from its present value, w_i = K_i,0 or 1.
+        # --------------------------------------------------------
+
+        start_values = _group_reference(block, fit_cfg, mode)
+        reference = np.asarray(
+            [start_values[q] for q in group], dtype=float,
+        )
+
+        correction_indices = group
+        write_individuals = True
+        nominal_values = k0_each.copy()
+
+        if mode == "scale":
+            member_weights = reference
+            default_step = 1e-3
+        else:
+            member_weights = np.ones(len(group))
+            default_step = 1e-3 * np.max(np.abs(reference))
+
+        if delta_init is None:
+            delta_value = default_step if default_step != 0.0 else 1e-3
+        else:
+            delta_value = float(np.atleast_1d(delta_init).ravel()[0])
+
+        delta_local = np.asarray([delta_value], dtype=float)
 
     else:
 
@@ -3964,7 +4007,7 @@ def generating_quads_response_matrices(
         plus_values = (
             nominal_values
             +
-            delta_local
+            member_weights * delta_local
         )
 
         # --------------------------------------------------------
@@ -3975,7 +4018,7 @@ def generating_quads_response_matrices(
             ring,
             plus_values,
             correction_indices,
-            individuals=individuals,
+            individuals=write_individuals,
             block=block,
             config=fit_cfg,
         )
@@ -4070,7 +4113,7 @@ def generating_quads_response_matrices(
                 ring,
                 nominal_values,
                 correction_indices,
-                individuals=individuals,
+                individuals=write_individuals,
                 block=block,
                 config=fit_cfg,
             )
@@ -4113,7 +4156,7 @@ def generating_quads_response_matrices(
                 ring,
                 nominal_values,
                 correction_indices,
-                individuals=individuals,
+                individuals=write_individuals,
                 block=block,
                 config=fit_cfg,
             )
@@ -4140,7 +4183,7 @@ def generating_quads_response_matrices(
                 ring,
                 nominal_values,
                 correction_indices,
-                individuals=individuals,
+                individuals=write_individuals,
                 block=block,
                 config=fit_cfg,
             )
@@ -4172,7 +4215,7 @@ def generating_quads_response_matrices(
         ring,
         nominal_values,
         correction_indices,
-        individuals=individuals,
+        individuals=write_individuals,
         block=block,
         config=fit_cfg,
     )
@@ -4201,14 +4244,14 @@ def generating_quads_response_matrices(
     plus_values = (
         nominal_values
         +
-        delta_local
+        member_weights * delta_local
     )
 
     set_correction(
         ring,
         plus_values,
         correction_indices,
-        individuals=individuals,
+        individuals=write_individuals,
         block=block,
         config=fit_cfg,
     )
@@ -4241,7 +4284,7 @@ def generating_quads_response_matrices(
         ring,
         nominal_values,
         correction_indices,
-        individuals=individuals,
+        individuals=write_individuals,
         block=block,
         config=fit_cfg,
     )
@@ -4261,14 +4304,14 @@ def generating_quads_response_matrices(
         minus_values = (
             nominal_values
             -
-            delta_local
+            member_weights * delta_local
         )
 
     set_correction(
         ring,
         minus_values,
         correction_indices,
-        individuals=individuals,
+        individuals=write_individuals,
         block=block,
         config=fit_cfg,
     )
@@ -4304,7 +4347,7 @@ def generating_quads_response_matrices(
         ring,
         nominal_values,
         correction_indices,
-        individuals=individuals,
+        individuals=write_individuals,
         block=block,
         config=fit_cfg,
     )
@@ -6120,6 +6163,42 @@ def pyloco(
             ring = previous_ring
         if isinstance(previous_fit_dict, np.ndarray) and previous_fit_dict.shape == ():
             previous_fit_dict = previous_fit_dict.item()
+
+    # A family parameter in "scale" or "offset" mode acts on the values its
+    # members have in the start lattice: record them once, on a copy of
+    # fit_cfg, so that every ring the fit builds is written from them.
+    group_reference = {}
+    for block, ords, individual, calculator in (
+            ("quads", quads_ords, quad_individuals, quad_jacobian_calculator),
+            ("skew_quads", skew_ords, skew_individuals, skew_jacobian_calculator),
+    ):
+        mode = group_mode(block, fit_cfg)
+        if individual or mode == "absolute" or ords is None or len(ords) == 0:
+            continue
+        if block in fit_list and str(calculator).strip().lower() == "analytical":
+            raise ValueError(
+                f"group_mode {mode!r} for {block!r} needs the Numerical "
+                "Jacobian: the Analytical one is taken with respect to each "
+                "element's own strength, not the family parameter."
+            )
+        if continue_from_previous:
+            raise ValueError(
+                f"group_mode {mode!r} for {block!r} cannot be combined with "
+                "continue_from_previous: the previous values are relative to "
+                "the previous stage's start lattice."
+            )
+        group_reference[block] = record_group_reference(ring, ords, block, fit_cfg)
+        if mode == "scale":
+            for fam in ords:
+                if all(group_reference[block][int(i)] == 0.0 for i in np.ravel(fam)):
+                    raise ValueError(
+                        f"group_mode 'scale' for {block!r}: every member of "
+                        f"family {list(np.ravel(fam))} is zero in the start "
+                        "lattice, so the family parameter has no effect."
+                    )
+    if group_reference:
+        fit_cfg = copy.copy(fit_cfg)
+        fit_cfg.group_reference = group_reference
 
 
     hbpm_gain = np.ones(nHBPM)

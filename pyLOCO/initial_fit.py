@@ -1,6 +1,7 @@
 import numpy as np
 from collections import OrderedDict
 from .config import _cfg_get
+from .set_parameters import group_mode
 # at the top of initial_fit.py
 from typing import Optional, Tuple
 
@@ -144,6 +145,11 @@ def build_initial_fit_parameters(
         return val
 
     def _policy_default(name, length):
+        if name in ("quads", "skew_quads") and not _is_individual(name):
+            # A scaling family parameter starts at 1, an offset at 0.
+            mode = group_mode(name, config)
+            if mode == "scale":    return np.ones(length, dtype=float)
+            if mode == "offset":   return np.zeros(length, dtype=float)
         pol = init_policy.get(name, "zeros")
         if pol == "ones":      return np.ones(length, dtype=float)
         if pol == "zeros":     return np.zeros(length, dtype=float)

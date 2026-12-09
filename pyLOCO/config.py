@@ -57,6 +57,14 @@ DEFAULT_INIT_POLICY: Dict[str, str] = {
     "quads_tilt": "tilts:zeros",
 }
 
+# How a family parameter (individuals=False) acts on its members:
+# "absolute" writes the value into every member, "scale" multiplies each
+# member's start value by it (start 1), "offset" adds it (start 0).
+DEFAULT_GROUP_MODE: Dict[str, str] = {
+    "quads": "absolute",
+    "skew_quads": "absolute",
+}
+
 
 @dataclass
 class LOCOOptions:
@@ -127,10 +135,16 @@ class FitInitConfig:
     quads_tilt_attr_R1: str = "R1"
     quads_tilt_attr_R2: str = "R2"
     quads_tilt_method: str = "set"
+    group_mode: Optional[Dict[str, str]] = None
+    # Start value of every family member by lattice ordinal, per block;
+    # pyloco() records it (on its own copy) when a group_mode is not "absolute".
+    group_reference: Optional[Dict[str, Dict[int, float]]] = None
 
     def __post_init__(self) -> None:
         if self.init_policy is None:
             self.init_policy = dict(DEFAULT_INIT_POLICY)
+        if self.group_mode is None:
+            self.group_mode = dict(DEFAULT_GROUP_MODE)
 
 
 @dataclass

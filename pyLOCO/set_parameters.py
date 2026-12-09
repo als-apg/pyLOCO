@@ -112,7 +112,8 @@ def set_correction(
       - individuals=True:
           change exactly the supplied lattice element.
       - individuals=False:
-          change exactly the explicitly supplied family members.
+          change exactly the explicitly supplied family members, as the
+          block's group_mode() says.
 
     CommonName expansion is disabled.
     """
@@ -152,14 +153,67 @@ def set_correction(
                 f"len(r)={len(r)} != n_families={len(elem_ind)} "
                 "for individuals=False"
             )
+        mode = group_mode(block, config)
+        if mode != "absolute":
+            reference = _group_reference(block, config, mode)
         for fam_val, fam in zip(r, elem_ind):
             # Family membership is explicit; do not expand by CommonName.
             for lattice_ordinal in fam:
+                value = fam_val
+                if mode == "scale":
+                    value = reference[int(lattice_ordinal)] * fam_val
+                elif mode == "offset":
+                    value = reference[int(lattice_ordinal)] + fam_val
                 _set_attr_value(
-                    ring[int(lattice_ordinal)], attr_name, fam_val, idx
+                    ring[int(lattice_ordinal)], attr_name, value, idx
                 )
 
     return ring
+
+
+GROUP_MODES = ("absolute", "scale", "offset")
+
+
+def group_mode(block: str, config: Optional[object]) -> str:
+    """
+    How a family parameter of `block` ('quads' or 'skew_quads') acts on its
+    members, from config.group_mode (FitInitConfig):
+
+      - "absolute" (default): every member gets the parameter's value;
+      - "scale":  member i gets K_i,0 * s (s dimensionless, start 1);
+      - "offset": member i gets K_i,0 + d (d in the attribute's unit, start 0);
+
+    K_i,0 is member i's value in the lattice the fit starts from
+    (config.group_reference, see record_group_reference()).  Parameters
+    fitted individually always take the value itself.
+    """
+    modes = _cfg_get(config, "group_mode", None) or {}
+    mode = str(modes.get(block, "absolute")).strip().lower()
+    if mode not in GROUP_MODES:
+        raise ValueError(
+            f"group_mode[{block!r}] must be one of {GROUP_MODES}, got {mode!r}"
+        )
+    return mode
+
+
+def record_group_reference(ring, families, block: str, config: Optional[object]) -> Dict[int, float]:
+    """Values of the members of `families` in `ring`, by lattice ordinal."""
+    attr_name, idx = _resolve_attr_for_block(block, config)
+    return {
+        int(i): _get_attr_scalar(ring[int(i)], attr_name, idx)
+        for fam in families for i in np.ravel(fam)
+    }
+
+
+def _group_reference(block: str, config: Optional[object], mode: str) -> Dict[int, float]:
+    reference = (_cfg_get(config, "group_reference", None) or {}).get(block)
+    if reference is None:
+        raise ValueError(
+            f"group_mode {mode!r} for block {block!r} needs the start values "
+            "of the family members in config.group_reference "
+            "(pyloco() records them; see record_group_reference())"
+        )
+    return reference
 
 
 # ---------- tilt corrections via R1/R2 ----------
