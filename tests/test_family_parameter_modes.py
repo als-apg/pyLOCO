@@ -89,7 +89,9 @@ def _config(fit_list, steps, **modes):
     return config
 
 
-def _fit(ring, measured, setup, block, ords, config, nIter=3, **options):
+def _fit(ring, measured, setup, block, ords, config, nIter=3,
+         individuals=False, other_ords=(), **options):
+    """Fit `block` over the families `ords`; `other_ords` are the other block's."""
     _, bpm, hcor, vcor, _, frequency = setup
     steps = _steps(hcor, vcor)
     fit_list = (block,)
@@ -97,8 +99,8 @@ def _fit(ring, measured, setup, block, ords, config, nIter=3, **options):
         return pyloco(
             ring, algorithm="gn", nIter=nIter,
             used_bpms_ords=bpm, used_cor_ords=[hcor, vcor],
-            quads_ords=ords if block == "quads" else [],
-            skew_ords=ords if block == "skew_quads" else [],
+            quads_ords=ords if block == "quads" else list(other_ords),
+            skew_ords=ords if block == "skew_quads" else list(other_ords),
             CAVords=[], quads_tilt_ind=[],
             nHBPM=len(bpm), nVBPM=len(bpm),
             nHorCOR=len(hcor), nVerCOR=len(vcor),
@@ -109,7 +111,7 @@ def _fit(ring, measured, setup, block, ords, config, nIter=3, **options):
             CMstep=steps, rfStep=RF_STEP, Frequency=frequency,
             harmonic_number=HARMONIC_NUMBER,
             fit_list=fit_list,
-            quad_individuals=False, skew_individuals=False,
+            quad_individuals=individuals, skew_individuals=individuals,
             fit_cfg=config, remove_coupling_=False, show_svd_plot=False,
             **options,
         )
@@ -246,6 +248,17 @@ def test_jacobian_column_is_the_difference_with_every_member_moved(
     assert np.max(np.abs(expected)) > 0
 
 
+@pytest.mark.parametrize("difference", ["central", "forward"])
+def test_quadrupole_offset_column_with_the_default_step(tmp_path, difference):
+    """No step given: d moves by 1e-3 of the largest start value."""
+    block, mode, value = "quads", "offset", 0.05
+    jacobian, deltas = _numerical_column(block, mode, value, None, difference, 1, tmp_path)
+    step = 1e-3 * 1.32
+    assert np.array_equal(deltas, [step])
+    expected = _independent_column(block, mode, value, step, difference)
+    assert np.allclose(jacobian[0], expected, rtol=1e-6, atol=1e-12 * np.max(np.abs(expected)))
+
+
 def test_jacobian_workers_without_shared_memory(tmp_path, monkeypatch):
     """The same column when the workers receive the arrays by pickle."""
     def refuse(*args, **kwargs):
@@ -344,3 +357,67 @@ def test_unknown_mode_is_refused(setup, tmp_path):
     with pytest.raises(ValueError, match="group_mode"):
         _fit(ring, measured, setup, "quads", families, config, nIter=1,
              output_dir=tmp_path)
+
+
+def test_a_mode_on_individual_parameters_is_refused(setup, tmp_path):
+    ring, bpm, hcor, vcor, families, frequency = setup
+    measured = _response(ring, bpm, hcor, vcor, frequency)
+    config = _config(("quads",), _steps(hcor, vcor), quads="scale")
+    individual = [q for members in families for q in members]
+    with pytest.raises(ValueError, match="quad_individuals=True"):
+        _fit(ring, measured, setup, "quads", individual, config, nIter=1,
+             individuals=True, output_dir=tmp_path)
+
+
+def test_a_mode_on_a_block_not_fitted_changes_nothing(setup, tmp_path):
+    """Skews set to "scale" (all zero, which a fitted block refuses) while
+    only the quadrupoles are fitted: the fit is the absolute one."""
+    _, _, hcor, vcor, families, _ = setup
+    steps = _steps(hcor, vcor)
+    skews = [[families[0][0], families[2][0]]]
+
+    def fit(config):
+        ring, bpm, _, _, _, frequency = setup
+        truth = ring.deepcopy()
+        _set(truth, families[1], "quads", _values(ring, families[1], "quads") * 1.005)
+        measured = _response(truth, bpm, hcor, vcor, frequency)
+        return _fit(ring.deepcopy(), measured, setup, "quads", families, config,
+                    nIter=1, other_ords=skews, output_dir=tmp_path)
+
+    absolute = fit(_config(("quads",), steps))
+    with_mode = fit(_config(("quads",), steps, skew_quads="scale"))
+    assert np.array_equal(absolute[0][-1], with_mode[0][-1])
+    assert all(
+        np.array_equal(absolute[1][0][key], with_mode[1][0][key])
+        for key in absolute[1][0]
+        if absolute[1][0][key] is not None
+    )
+
+
+def test_a_jacobian_file_is_refused_in_scale_mode_and_used_in_absolute(
+        setup, tmp_path, monkeypatch):
+    ring, bpm, hcor, vcor, families, frequency = setup
+    steps = _steps(hcor, vcor)
+    truth = ring.deepcopy()
+    _set(truth, families[1], "quads", _values(ring, families[1], "quads") * 1.005)
+    measured = _response(truth, bpm, hcor, vcor, frequency)
+    saved = _fit(ring.deepcopy(), measured, setup, "quads", families,
+                 _config(("quads",), steps), nIter=1,
+                 save_jacobians=True, output_dir=tmp_path / "first")
+    (jacobian_file,) = (tmp_path / "first" / "jacobians" / "quads").glob("*.h5")
+
+    def not_computed(*args, **kwargs):
+        raise AssertionError("the Jacobian file was not used")
+
+    monkeypatch.setattr(pyloco_module, "calculate_quads_jacobian", not_computed)
+    loaded = _fit(ring.deepcopy(), measured, setup, "quads", families,
+                  _config(("quads",), steps), nIter=1,
+                  quad_jacobian_file=jacobian_file, force_recompute=False,
+                  output_dir=tmp_path / "second")
+    assert np.array_equal(saved[0][0], loaded[0][0])
+
+    with pytest.raises(ValueError, match="precomputed Jacobian file"):
+        _fit(ring.deepcopy(), measured, setup, "quads", families,
+             _config(("quads",), steps, quads="scale"), nIter=1,
+             quad_jacobian_file=jacobian_file, force_recompute=False,
+             output_dir=tmp_path / "third")

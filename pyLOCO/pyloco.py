@@ -6094,6 +6094,25 @@ def pyloco(
         save_jacobians=False,
 
 ):
+    """
+    Fit a lattice model to a measured orbit response matrix (LOCO).
+
+    Returns (fit_results_all, fit_dict_all, ring, orm_model, C_bpms,
+    chi2_history, delta_chi2_history, blocks).  The fitted ring is
+    the returned ``ring``.
+
+    A family parameter (quad_individuals / skew_individuals False) in
+    fit_results_all and fit_dict_all["quads" / "skew_quads"] means,
+    per fit_cfg.group_mode of its block:
+
+      "absolute" (default): the strength written into every member;
+      "scale":  the factor s, member i being K_i,0 * s (1 = unchanged);
+      "offset": the change d, member i being K_i,0 + d (0 = unchanged);
+
+    with K_i,0 the member's value in the ``ring`` passed in.  The mode
+    applies to fitted family blocks only.  An individual parameter is
+    always the element's strength.
+    """
     orm_terms = normalize_orm_terms(orm_terms, remove_coupling_)
     # Compatibility boolean remains available to the historical code paths;
     # every reduced objective now uses the explicit index mask below.
@@ -6166,20 +6185,42 @@ def pyloco(
 
     # A family parameter in "scale" or "offset" mode acts on the values its
     # members have in the start lattice: record them once, on a copy of
-    # fit_cfg, so that every ring the fit builds is written from them.
+    # fit_cfg, so that every ring the fit builds is written from them.  The
+    # mode concerns fitted family blocks only; a block that is not fitted
+    # keeps its absolute values.
     group_reference = {}
-    for block, ords, individual, calculator in (
-            ("quads", quads_ords, quad_individuals, quad_jacobian_calculator),
-            ("skew_quads", skew_ords, skew_individuals, skew_jacobian_calculator),
+    effective_modes = {}
+    for block, ords, individual, calculator, jacobian_file in (
+            ("quads", quads_ords, quad_individuals,
+             quad_jacobian_calculator, quad_jacobian_file),
+            ("skew_quads", skew_ords, skew_individuals,
+             skew_jacobian_calculator, skew_jacobian_file),
     ):
         mode = group_mode(block, fit_cfg)
-        if individual or mode == "absolute" or ords is None or len(ords) == 0:
+        if block not in fit_list or ords is None or len(ords) == 0:
+            effective_modes[block] = "absolute"
             continue
-        if block in fit_list and str(calculator).strip().lower() == "analytical":
+        effective_modes[block] = mode
+        if mode == "absolute":
+            continue
+        individuals_name = "quad_individuals" if block == "quads" else "skew_individuals"
+        if individual:
+            raise ValueError(
+                f"group_mode {mode!r} for {block!r} acts on family "
+                f"parameters, but {individuals_name}=True fits each element "
+                "individually."
+            )
+        if str(calculator).strip().lower() == "analytical":
             raise ValueError(
                 f"group_mode {mode!r} for {block!r} needs the Numerical "
                 "Jacobian: the Analytical one is taken with respect to each "
                 "element's own strength, not the family parameter."
+            )
+        if jacobian_file is not None and not force_recompute:
+            raise ValueError(
+                f"group_mode {mode!r} for {block!r} cannot use the "
+                f"precomputed Jacobian file {str(jacobian_file)!r}: a file "
+                "holds no record of the mode it was computed in."
             )
         if continue_from_previous:
             raise ValueError(
@@ -6193,11 +6234,13 @@ def pyloco(
                 if all(group_reference[block][int(i)] == 0.0 for i in np.ravel(fam)):
                     raise ValueError(
                         f"group_mode 'scale' for {block!r}: every member of "
-                        f"family {list(np.ravel(fam))} is zero in the start "
+                        f"family {[int(i) for i in np.ravel(fam)]} is zero in the start "
                         "lattice, so the family parameter has no effect."
                     )
-    if group_reference:
+    if any(effective_modes[b] != group_mode(b, fit_cfg) for b in effective_modes) \
+            or group_reference:
         fit_cfg = copy.copy(fit_cfg)
+        fit_cfg.group_mode = effective_modes
         fit_cfg.group_reference = group_reference
 
 
